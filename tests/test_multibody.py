@@ -393,7 +393,7 @@ def test_multibody_stm_zero_duration(leo_eci):
 @pytest.mark.parametrize("direction", [1, -1])
 @pytest.mark.parametrize("mode", ["direct", "callback", "ephemeris"])
 def test_multibody_events_match_prepared_and_sample_labels(leo_eci, direction, mode):
-    station = tell.observer_location(
+    station = tell.Station(
         EarthLocation.from_geodetic((-60 if direction == 1 else 0) * u.deg,
                                     30 * u.deg), "Station"
     )
@@ -516,8 +516,8 @@ def test_altitude_stop_uses_selected_ellipsoid(model, propagator):
 
 @pytest.mark.parametrize("model", ["iers2010", "wgs84"])
 def test_geodetic_location_visibility_on_both_propagators(leo_eci, model):
-    station = tell.observer_location(
-        tell.GeodeticLocation(30 * u.deg, -60 * u.deg, 300 * u.m), "Station"
+    station = tell.Station(
+        tell.lla(30 * u.deg, -60 * u.deg, 300 * u.m), "Station"
     )
     events = {"altitude": 125 * u.km, "eclipse": [], "visibility": [station]}
     results = []
@@ -544,7 +544,7 @@ def test_multibody_event_validation(leo_eci):
 
 
 def test_multibody_events_match_keplerian_short_arc(leo_eci):
-    station = tell.observer_location(
+    station = tell.Station(
         EarthLocation.from_geodetic(-60 * u.deg, 30 * u.deg), "Station"
     )
     events = {"altitude": 125 * u.km, "eclipse": [True, True], "visibility": [station]}
@@ -608,7 +608,7 @@ def test_multibody_callback_event_table_labels(leo_eci):
 
 @pytest.mark.parametrize("output", ["pvt", "et"])
 def test_multibody_single_transition(leo_eci, output):
-    station = tell.observer_location(
+    station = tell.Station(
         EarthLocation.from_geodetic(-60 * u.deg, 30 * u.deg), "Station"
     )
     for events, duration, key in (

@@ -28,7 +28,10 @@ from tellurion.core.integrator import IntegratorOptions, MultibodyIntegratorOpti
 from tellurion.core.propagation import (
     PropagationDerivatives, PropagationEphemeris, PropagationResult, PropagationSample,
 )
-from tellurion.core.geog import EarthLocationInput, GeodeticLocation, earthloc, nullisland, observer_location
+from tellurion.core.geog import Station
+from tellurion.core.geodetic import (
+    DEFAULT_EARTH_MODEL, earth_fixed_to_geodetic, geodetic_to_earth_fixed, lla,
+)
 from tellurion.core.geonames import elev, gnuserid, location, userid
 from tellurion.core.horizons import horizons
 from tellurion.core.obs import EarthObservationT, azelrange, obsdict1
@@ -52,9 +55,9 @@ from tellurion.core.util import magdiff
 
 __all__ = [
     "ElementSetT",
+    "Station",
+    "DEFAULT_EARTH_MODEL",
     "EarthObservationT",
-    "EarthLocationInput",
-    "GeodeticLocation",
     "DragOptions",
     "ForceEnvironment",
     "FrameDescriptor",
@@ -75,13 +78,14 @@ __all__ = [
     "circeltma_names",
     "circeltta_names",
     "circtimeelements",
-    "earthloc",
+    "earth_fixed_to_geodetic",
     "elev",
     "equeltma_names",
     "equeltta_names",
     "equinoctial",
     "equtimeelements",
     "gnuserid",
+    "geodetic_to_earth_fixed",
     "horizons",
     "iscircels",
     "isequels",
@@ -90,11 +94,10 @@ __all__ = [
     "kepeltta_names",
     "kepler",
     "location",
+    "lla",
     "magdiff",
-    "nullisland",
     "oempvt",
     "obsdict1",
-    "observer_location",
     "pvtcart",
     "satdata",
     "sfdict",

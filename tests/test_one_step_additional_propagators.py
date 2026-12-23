@@ -466,7 +466,7 @@ def test_initial_sample_matches_initial_state(ell2, sgp4_state, kind, mode):
 
 @pytest.mark.parametrize("output", ["pvt", "et"])
 def test_sgp4_event_positions_are_in_output_frame(sgp4_state, output):
-    station = tell.observer_location(
+    station = tell.Station(
         EarthLocation.from_geodetic(-104 * u.deg, 30 * u.deg), "Station"
     )
     events = {"altitude": 125 * u.km, "eclipse": [True, True], "visibility": [station]}

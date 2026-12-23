@@ -160,8 +160,8 @@ its origin is Earth and its axes are ICRF-aligned.
 Orekit Frame Resolution and Transformation
 ------------------------------------------
 
-Tellurion resolves Earth-centered GCRF and EME2000, solar-system-barycentric
-ICRF, and the Moon-centered frames below. A PVT with a supported descriptor can
+Tellurion resolves Earth-centered GCRF and EME2000, the Earth-fixed ITRF,
+solar-system-barycentric ICRF, and the Moon-centered frames below. A PVT with a supported descriptor can
 be transformed at its epoch, including the frame-origin translation, axis
 rotation, and their contributions to velocity. In Orekit, GCRF and ICRF have aligned axes but
 different origins; GCRF and EME2000 share Earth's center but differ by a
@@ -174,8 +174,27 @@ coordinates::
         "ICRF",
     )
     earth_state = tell.pvtcart(state, time, frame=earth_eme2000)
-    barycentric_state = tell.transform_pvt(earth_state, barycentric_icrf)
-    earth_state_again = tell.transform_pvt(barycentric_state, earth_eme2000)
+    barycentric_state = earth_state.transform_to(barycentric_icrf)
+    earth_state_again = tell.transform_state(barycentric_state, earth_eme2000)
+
+Both interfaces also accept a ``PositionT`` and return a position without
+inventing a velocity. For a ``PositionVelocityT``, the full state is
+transformed. ``transform_pvt`` remains available for PVTs.
+
+.. _earth-fixed-frame:
+
+The Earth-fixed (ECEF) frame rotates with the Earth::
+
+    itrf = tell.FrameDescriptor("Earth", "ITRF", tell.FrameKind.BODY_FIXED)
+    earth_fixed_state = earth_state.transform_to(itrf)
+
+It resolves to Orekit's ITRF under IERS 2010 conventions, the same
+terrestrial frame used by the force environment's Earth model. ``"ITRS"`` is
+accepted as an alias. The ``BODY_FIXED`` kind is required; an ``ITRF``
+descriptor of another kind is rejected. A velocity transformed to ITRF is
+relative to the rotating Earth, so it differs from the inertial velocity even
+for the same position. See :ref:`prop-earth-fixed` for propagated
+trajectories and ground tracks.
 
 The Moon-centered frames are::
 
@@ -211,6 +230,56 @@ Coordinate Systems
 
 The module supports automatic conversion between Cartesian and spherical
 coordinates. Conversions are performed lazily - only when accessed.
+
+.. _geodetic-coordinates:
+
+Geodetic Coordinates
+--------------------
+
+Geodetic latitude, longitude and altitude (LLA) are another way to write an
+Earth-fixed (ITRF) position, relative to a reference ellipsoid. They apply
+equally to a satellite (see :ref:`prop-earth-fixed`) and to a ground
+station (see :ref:`ground-stations`).
+
+:func:`tellurion.lla` creates a structured quantity containing geodetic
+``latitude``, ``longitude`` and ``altitude`` (height above the ellipsoid).
+It is not a spherical radius or height above mean sea level (orthometric
+height). A :class:`~tellurion.Station` reads the ``altitude`` field as
+orthometric height by default; see :ref:`station-height` and
+:func:`tellurion.geoid_height` for converting between the two. Values must
+have angular and length units and may be scalars or broadcastable arrays.
+The quantity has no frame, epoch or ellipsoid of its own.
+
+:func:`tellurion.geodetic_to_earth_fixed` and
+:func:`tellurion.earth_fixed_to_geodetic` convert between LLA and Earth-fixed
+Cartesian coordinates::
+
+    coordinates = tell.lla(38*u.deg, -77*u.deg, 13*u.m)
+    xyz = tell.geodetic_to_earth_fixed(coordinates, earth_model="wgs84")
+    recovered = tell.earth_fixed_to_geodetic(xyz, earth_model="wgs84")
+
+``earth_fixed_to_geodetic`` accepts a ``PositionT`` or
+``PositionVelocityT`` (scalar or series) tagged with the
+:ref:`Earth-fixed frame <earth-fixed-frame>`, and rejects states in any other
+frame, including untagged ones: transform an inertial state with
+``state.transform_to(itrf)`` first. It also accepts a raw length Quantity of
+shape ``(..., 3)``, which the caller asserts is already Earth-fixed. No frame
+or datum transformation is performed.
+
+The ``earth_model`` keyword names the reference ellipsoid, ``"iers2010"``
+(default) or ``"wgs84"``, exactly as for ``ForceEnvironment``; see
+:ref:`earth-model`. It is not taken from a force environment or inferred
+from the position or its frame, so to match a propagation that used a
+non-default model, pass ``earth_model=env.earth_model``. The same point has
+different geodetic coordinates on different ellipsoids. ERFA performs the
+conversion without starting the Orekit JVM, using the same equatorial radius
+and flattening as Tellurion's Orekit Earth model.
+
+.. autofunction:: tellurion.lla
+
+.. autofunction:: tellurion.geodetic_to_earth_fixed
+
+.. autofunction:: tellurion.earth_fixed_to_geodetic
 
 Cartesian Coordinates
 ---------------------

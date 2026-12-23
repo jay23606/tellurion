@@ -41,6 +41,7 @@ from tellurion.astro import (
     vstack,
 )
 from tellurion.core import (
+    DEFAULT_EARTH_MODEL,
     FrameDescriptor,
     FrameKind,
     ForceEnvironment,
@@ -49,9 +50,8 @@ from tellurion.core import (
     MultibodyIntegratorOptions,
     PVT,
     EarthObservationT,
-    EarthLocationInput,
-    GeodeticLocation,
     ElementSetT,
+    Station,
     MeanElementSetT,
     PositionBase,
     PositionT,
@@ -65,13 +65,14 @@ from tellurion.core import (
     circeltma_names,
     circeltta_names,
     circtimeelements,
-    earthloc,
+    earth_fixed_to_geodetic,
     elev,
     equeltma_names,
     equeltta_names,
     equinoctial,
     equtimeelements,
     gnuserid,
+    geodetic_to_earth_fixed,
     horizons,
     iscircels,
     isequels,
@@ -80,11 +81,10 @@ from tellurion.core import (
     kepeltta_names,
     kepler,
     location,
+    lla,
     magdiff,
-    nullisland,
     oempvt,
     obsdict1,
-    observer_location,
     pvtcart,
     satdata,
     sfdict,
@@ -208,8 +208,28 @@ def resolve_orekit_frame(*args, **kwargs):
 
 
 def transform_pvt(*args, **kwargs):
-    """Transform a PVT state or series to a supported inertial frame."""
+    """Transform a PVT state or series to a supported frame."""
     return _ork_attr("transform_pvt")(*args, **kwargs)
+
+def transform_state(*args, **kwargs):
+    """Transform a position or position-velocity state to a supported frame."""
+    return _ork_attr("transform_state")(*args, **kwargs)
+
+def state_to_observation(*args, **kwargs):
+    """Compute a ground-station observation of a position or state."""
+    return _ork_attr("state_to_observation")(*args, **kwargs)
+
+def geoid_height(*args, **kwargs):
+    """Height of the geoid above the Earth-model ellipsoid at LLA points."""
+    return _ork_attr("geoid_height")(*args, **kwargs)
+
+def site_state(*args, **kwargs):
+    """Compute a ground station's position and velocity in a celestial frame."""
+    return _ork_attr("site_state")(*args, **kwargs)
+
+def observation_to_position(*args, **kwargs):
+    """Compute a position from a ground-station observation with range."""
+    return _ork_attr("observation_to_position")(*args, **kwargs)
 
 
 def elementval(*args, **kwargs):
@@ -260,10 +280,10 @@ def __getattr__(name):
 
 __all__ = [
     "__version__",
+    "DEFAULT_EARTH_MODEL",
     "ElementSetT",
+    "Station",
     "EarthObservationT",
-    "EarthLocationInput",
-    "GeodeticLocation",
     "DragOptions",
     "FrameDescriptor",
     "FrameKind",
@@ -288,7 +308,7 @@ __all__ = [
     "circeltta_names",
     "circtimeelements",
     "dragforce",
-    "earthloc",
+    "earth_fixed_to_geodetic",
     "elev",
     "elementval",
     "equeltma_names",
@@ -298,6 +318,8 @@ __all__ = [
     "from_array",
     "fromtime",
     "gnuserid",
+    "geodetic_to_earth_fixed",
+    "geoid_height",
     "horizons",
     "gravconstunits",
     "hcat",
@@ -311,15 +333,15 @@ __all__ = [
     "kepler",
     "kepleranalytic",
     "location",
+    "lla",
     "magdiff",
     "make_quantity",
     "normalizeangle",
     "orkunits",
     "obsdict1",
     "prefunits",
-    "nullisland",
     "oempvt",
-    "observer_location",
+    "observation_to_position",
     "orekit_available",
     "prefnumabstime",
     "prepare",
@@ -342,6 +364,8 @@ __all__ = [
     "spacetrack_latest",
     "spacetrack_query",
     "statefnval",
+    "state_to_observation",
+    "site_state",
     "stscdata",
     "striptime",
     "tc",
@@ -349,6 +373,7 @@ __all__ = [
     "time_concat",
     "timesec",
     "transform_pvt",
+    "transform_state",
     "to_array",
     "tselements",
     "tq",

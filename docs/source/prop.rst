@@ -850,23 +850,79 @@ An unset ``gravity_model`` preserves the existing Earth model selection.
 For barycentric point-mass propagation, the default ``central_body`` does not
 select an attraction center; the listed bodies determine the forces.
 
-``earth_model`` selects the Earth reference ellipsoid used for ground
-locations, visibility, Earth eclipse and altitude termination. The default is
-``"iers2010"``; ``"wgs84"`` selects the WGS84 reference ellipsoid. Both use
-Orekit's IERS 2010 terrestrial frame; the setting selects a shape, not a
-datum or plate-motion transformation. The same choice applies to Earth-orbit
-and multibody propagation. It does not change the selected gravity field or
-point-mass force model. For example::
-
-    earth_env = tell.setgravity(2, 0, earth_model="wgs84")
-    multibody_env = tell.ForceEnvironment(
-        point_mass_bodies=("Sun", "Earth", "Moon"), earth_model="wgs84")
-
 The default environment and automatic propagator selection are unchanged.
 ``kepleranalytic()`` has no configured gravity field and selects the analytic
 two-body path; the default environment corresponds to ``setgravity(0, 0)``.
 For multibody propagation, configure ``point_mass_bodies`` instead; see
 :ref:`multibody`.
+
+.. _earth-model:
+
+Earth model (reference ellipsoid)
+---------------------------------
+
+The Earth's reference ellipsoid is specified in one way throughout
+Tellurion: an ``earth_model`` name, either ``"iers2010"`` (the default,
+``tell.DEFAULT_EARTH_MODEL``) or ``"wgs84"``. Letter case and surrounding
+spaces are ignored, and the name is stored in lowercase; any other value
+raises ``ValueError``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 22 28
+
+   * - Model
+     - Equatorial radius
+     - Flattening
+     - Source
+   * - ``"iers2010"``
+     - 6378136.6 m
+     - 1/298.25642
+     - IERS Conventions (2010)
+   * - ``"wgs84"``
+     - 6378137.0 m
+     - 1/298.257223563
+     - World Geodetic System 1984
+
+The name is given in two places:
+
+* **The force environment**, ``ForceEnvironment(earth_model=...)``, or
+  ``setgravity(..., earth_model=...)`` and ``kepleranalytic(earth_model=...)``.
+  Everything computed with that ``forceenv`` uses it: the ``altitude``,
+  ``eclipse`` and ``visibility`` events, the placement of a
+  :class:`~tellurion.Station` given in LLA, including the geoid used for an
+  orthometric station height (see :ref:`station-height`),
+  station observations, and orbital-element altitudes. It applies equally to
+  Earth-orbit and multibody propagation.
+* **The geodetic functions**,
+  :func:`~tellurion.geodetic_to_earth_fixed`,
+  :func:`~tellurion.earth_fixed_to_geodetic` and
+  :func:`~tellurion.geoid_height`, take their own ``earth_model``
+  keyword (see :ref:`geodetic-coordinates`). They do not use a force
+  environment and do not infer the model from a state or its frame.
+
+The two default to the same model. If you choose a non-default model for
+propagation, pass the environment's value to the conversion functions too, so
+that a ground track's altitude agrees with the altitude events::
+
+    env = tell.setgravity(2, 0, earth_model="wgs84")
+    result = tell.propagate(initial, times, forceenv=env, output="pvt")
+    itrf = tell.FrameDescriptor("Earth", "ITRF", tell.FrameKind.BODY_FIXED)
+    track = tell.earth_fixed_to_geodetic(result.pvt().transform_to(itrf),
+                                         earth_model=env.earth_model)
+
+The Earth model selects a shape only. The Earth-fixed frame is always
+Orekit's ITRF under IERS 2010 conventions, and no datum or plate-motion
+transformation is applied. It does not change the gravity field or the
+point-mass force model. An Astropy ``EarthLocation`` used as a station keeps
+its Cartesian position whatever the Earth model, because Astropy has already
+converted it with its own ellipsoid (WGS84 unless another was given); see
+:ref:`astropy-sites` for a caveat about heights from ``EarthLocation.of_site``. For
+example, both of these use WGS84 for all Earth geometry::
+
+    earth_env = tell.setgravity(2, 0, earth_model="wgs84")
+    multibody_env = tell.ForceEnvironment(
+        point_mass_bodies=("Sun", "Earth", "Moon"), earth_model="wgs84")
 
 Force Model Recipes
 ===================
@@ -1052,48 +1108,38 @@ Stop propagation if altitude drops below a threshold::
     gen = tell.prepare(initstate, proptime, events=events)
 
 Propagation will terminate when the satellite reaches the specified geodetic
-altitude above the selected Earth ellipsoid. This replaces the earlier
+altitude above the force environment's :ref:`Earth model <earth-model>`. This replaces the earlier
 spherical-Earth altitude threshold and can change event times, especially
 away from the equator.
+
+.. _ground-station-visibility:
 
 Ground Station Visibility
 --------------------------
 
-Detect visibility from one or more Earth locations::
+Detect when a satellite is above a ground station's minimum elevation. Pass
+a sequence of :class:`~tellurion.Station` objects in ``events["visibility"]``;
+see :ref:`ground-stations` for how to define them::
 
     from astropy.coordinates import EarthLocation
     import astropy.units as u
 
-    # Define ground stations
     stations = [
-        tell.observer_location(tell.GeodeticLocation(45*u.deg, 0*u.deg), "Station 1"),
-        tell.observer_location(tell.GeodeticLocation(-45*u.deg, 180*u.deg), "Station 2"),
+        tell.Station(EarthLocation.of_site("McDonald Observatory"), "McDonald"),
+        tell.Station(tell.lla(33.552361*u.deg, -98.763839*u.deg, 0*u.m),
+                     "Kickapoo", minimum_elevation=30*u.deg),
     ]
 
     events = {
-        'altitude': 125.0*u.km,
+        'altitude': 125*u.km,
         'eclipse': [],
         'visibility': stations
     }
     gen = tell.prepare(initstate, proptime, events=events)
 
-``GeodeticLocation`` supplies latitude, longitude and ellipsoidal height
-directly. The values are interpreted on the selected Orekit Earth ellipsoid;
-height is not height above mean sea level. For an Astropy ``EarthLocation``,
-the default conversion preserves its Earth-fixed Cartesian coordinates and
-uses Orekit's ellipsoid to determine the geodetic point. To retain the earlier
-behavior, explicitly preserve Astropy's geodetic latitude, longitude and
-height instead::
-
-    astropy_location = EarthLocation.from_geodetic(-104*u.deg, 30*u.deg)
-    legacy_location = tell.EarthLocationInput(astropy_location, conversion="geodetic")
-    station = tell.observer_location(legacy_location, "Station")
-
-The two interpretations can give different physical station positions when
-Astropy and Orekit use different ellipsoids. Cartesian coordinates are
-assumed to be in Orekit's terrestrial frame; no datum or epoch transformation
-is performed. These location types and conversions also apply to Orekit-backed
-station and observation calculations.
+Station names must be unique. Transition results are indexed by station
+name, for example ``gen["visibility"]["McDonald"]``, and samples carry a
+``"McDonald visibility"`` label. See :ref:`station-visibility` for details.
 
 .. _prop-two-step-stm:
 
@@ -1211,6 +1257,51 @@ Native :class:`~tellurion.PositionVelocityT` object with methods for coordinate 
     print(pvt.cartesian)
     print(pvt.spherical)
     kep = pvt.kepler()
+
+.. _prop-earth-fixed:
+
+Earth-Fixed (ECEF) States and Ground Track
+------------------------------------------
+
+Propagators produce states in an inertial frame (``result.frame``, for
+example Earth/EME2000). To express a satellite in Earth-centered,
+Earth-fixed coordinates, transform the states to the
+:ref:`Earth-fixed ITRF frame <earth-fixed-frame>`. Each state is rotated at
+its own epoch::
+
+    itrf = tell.FrameDescriptor("Earth", "ITRF", tell.FrameKind.BODY_FIXED)
+    result = tell.propagate(initial, np.linspace(0, 90, 31)*u.min,
+                            propagator='numerical',
+                            forceenv=tell.setgravity(2, 0),
+                            mode='direct', output='pvt')
+    earth_fixed = result.pvt().transform_to(itrf)
+    print(earth_fixed.position_vector)  # ECEF position
+    print(earth_fixed.velocity_vector)  # velocity relative to the rotating Earth
+
+The ITRF velocity excludes the Earth's rotation, so its magnitude is not the
+inertial speed. Transform back with ``earth_fixed.transform_to(result.frame)``.
+
+Geodetic latitude, longitude and altitude of the sub-satellite point
+(the ground track) follow from the Earth-fixed state; see
+:ref:`geodetic-coordinates`::
+
+    track = tell.earth_fixed_to_geodetic(earth_fixed)
+    print(track["latitude"], track["longitude"], track["altitude"])
+
+``earth_fixed_to_geodetic`` refuses an inertial or untagged state, because
+interpreting inertial coordinates as Earth-fixed would give a wrong
+longitude. Altitude is above the IERS 2010 ellipsoid unless ``earth_model``
+is given. If the propagation used a non-default
+:ref:`Earth model <earth-model>`, pass ``earth_model=env.earth_model`` so
+the ground track matches the altitude events. To keep the ground track with an ephemeris
+table::
+
+    table = result.ephemeris()
+    table["lla"] = track
+
+The ``altitude`` event (see :ref:`event`) uses the same geodetic altitude.
+To compute what a ground station observes of the satellite, see
+:ref:`observations`; that does not require transforming to ITRF first.
 
 Relative Frames
 ---------------
@@ -1472,7 +1563,7 @@ Use the existing Earth-event options, supplying only those needed::
 
     from astropy.coordinates import EarthLocation
 
-    station = tell.observer_location(
+    station = tell.Station(
         EarthLocation.from_geodetic(-104*u.deg, 30*u.deg), "Station")
     events = {
         "altitude": 125*u.km,
@@ -1486,7 +1577,7 @@ Use the existing Earth-event options, supplying only those needed::
     print(result.events["visibility"]["Station"])
     print(result.termination_reason, result.unreached_times)
 
-Altitude is measured relative to the same selected Earth ellipsoid used by
+Altitude is measured relative to the same :ref:`Earth model <earth-model>` used by
 the Earth-orbit propagators. The run stops on entering the region below the
 threshold, whether propagating forward or backward. A state initially below
 the threshold raises ``ValueError``. An altitude stop shortens the trajectory
@@ -1502,7 +1593,7 @@ generator's SSB/ICRF frame, while ``propagate(..., frame=...)`` selects the
 frame of the returned samples. Transition records are sorted by increasing
 time and their labels describe the change in increasing-time order, even for
 backward propagation. Querying an ephemeris evaluates labels but does not
-detect additional events. Visibility uses Earth observer locations; choosing
+detect additional events. Visibility uses Earth ground stations; choosing
 other eclipse or observer bodies is not yet supported.
 
 Multibody state-transition matrices
@@ -1606,10 +1697,6 @@ API Reference
 .. autoclass:: tellurion.ForceEnvironment
 
 .. autoclass:: tellurion.DragOptions
-
-.. autoclass:: tellurion.GeodeticLocation
-
-.. autoclass:: tellurion.EarthLocationInput
 
 .. autofunction:: tellurion.setgravity
 

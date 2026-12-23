@@ -8,6 +8,8 @@ import numbers
 
 import astropy.units as u
 
+from tellurion.core.geodetic import DEFAULT_EARTH_MODEL, normalize_earth_model
+
 
 def _number(value, name, unit, *, positive=False):
     if isinstance(value, u.Quantity):
@@ -70,8 +72,11 @@ class ForceEnvironment(Mapping):
     propagation. Point masses cannot be combined with Earth harmonics or drag.
     For that separate barycentric mode, ``central_body`` retains its default
     and does not select an attraction center.
-    ``earth_model`` selects the Earth reference ellipsoid used for ground
-    locations and events: ``"iers2010"`` (default) or ``"wgs84"``.
+    ``earth_model`` selects the Earth reference ellipsoid, ``"iers2010"``
+    (default) or ``"wgs84"`` in any letter case; it is stored in lowercase.
+    It applies to the altitude, eclipse and visibility events and to ground
+    stations given in LLA. The geodetic conversion functions take their own
+    ``earth_model`` argument; pass this value to match.
 
     The object is immutable. Legacy dictionary keys can be read for
     compatibility, but are not the configuration API and cannot be assigned.
@@ -83,7 +88,7 @@ class ForceEnvironment(Mapping):
     mass: float = 100.0
     drag: DragOptions | None = None
     point_mass_bodies: tuple[str, ...] | None = None
-    earth_model: str = "iers2010"
+    earth_model: str = DEFAULT_EARTH_MODEL
     central_body: str = "Earth"
     gravity_model: str | None = None
 
@@ -97,8 +102,7 @@ class ForceEnvironment(Mapping):
             if not isinstance(self.gravity_model, str) or not self.gravity_model.strip():
                 raise ValueError("gravity_model must be a nonempty string or None")
             object.__setattr__(self, "gravity_model", self.gravity_model.strip())
-        if self.earth_model not in ("iers2010", "wgs84"):
-            raise ValueError("earth_model must be 'iers2010' or 'wgs84'")
+        object.__setattr__(self, "earth_model", normalize_earth_model(self.earth_model))
         degree, order = self.gravity_degree, self.gravity_order
         if (degree is None) != (order is None):
             raise ValueError(

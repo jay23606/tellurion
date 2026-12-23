@@ -318,7 +318,7 @@ def test_callback_jacobian_and_scalar_request(leo1):
 
 
 def test_callback_visibility_labels_and_transitions(leo1):
-    station = tell.observer_location(EarthLocation.from_geodetic(0*u.deg, 45*u.deg),
+    station = tell.Station(EarthLocation.from_geodetic(0*u.deg, 45*u.deg),
                                      "Station")
     events = {"altitude": 125*u.km, "eclipse": [], "visibility": [station]}
     times = np.arange(1, 49)*30*u.min

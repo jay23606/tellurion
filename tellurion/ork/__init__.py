@@ -22,7 +22,6 @@ _OREKIT_TOPLEVEL_SUBMODULES = (
     "iod",
     "jacobian",
     "multibody",
-    "obs",
     "prop",
     "relative",
 )

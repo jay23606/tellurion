@@ -41,8 +41,8 @@ def _register_detectors(detlogs, events, generator):
     if detlogs["eclipse"]:
         generator["event detectors"]["eclipse"] = detlogs["eclipse"][0]
     generator["event detectors"]["visibility"] = {
-        location["name"]: detector
-        for location, (detector, _) in zip(events["visibility"], detlogs["visibility"])
+        station.name: detector
+        for station, (detector, _) in zip(events["visibility"], detlogs["visibility"])
     }
 
 # Replace _ephemeris with _evstates, which does not convert the pvt, just generates the event states

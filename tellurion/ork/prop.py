@@ -43,7 +43,7 @@ Events are configured in the ``events`` dictionary using the following keys:
 
 - ``'altitude'``: Terminate propagation when altitude drops below threshold.
 - ``'eclipse'``: Track eclipsing events.
-- ``'visibility'``: Calculate visibility from earth locations.
+- ``'visibility'``: Calculate visibility from a sequence of `~tellurion.Station`.
 
 Setting ``'stm'`` to ``True`` in ``events`` requests the final state
 transition matrix, which will be stored under ``gen['final']['stm']``.

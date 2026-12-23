@@ -30,6 +30,8 @@ from org.orekit.time import TimeScalarFunction, TimeScalesFactory
 # from .
 from org.orekit.utils import Constants, IERSConventions
 
+from tellurion.core.geodetic import DEFAULT_EARTH_MODEL, earth_model_parameters
+
 MOON_FLATTENING = 0.0012
 
 OneAxisEllipsoid.__repr__ = lambda self: (
@@ -131,7 +133,7 @@ class _ResolvedEnvironment:
 
 def celestial(force):
     efr = FramesFactory.getITRF(IERSConventions.IERS_2010, True)
-    efl = Constants.IERS2010_EARTH_FLATTENING
+    _, efl = earth_model_parameters(DEFAULT_EARTH_MODEL)
     return {
         "earthframe": efr,
         "celestialframe": FramesFactory.getEME2000(),
@@ -152,12 +154,12 @@ def celestial(force):
     }
 
 
-def setgravity(degree, order, mass=100.0, *, earth_model="iers2010"):
+def setgravity(degree, order, mass=100.0, *, earth_model=DEFAULT_EARTH_MODEL):
     """Create an Earth gravity environment; numeric mass is in kilograms."""
     return ForceEnvironment(degree, order, mass, earth_model=earth_model)
 
 
-def kepleranalytic(*, earth_model="iers2010"):
+def kepleranalytic(*, earth_model=DEFAULT_EARTH_MODEL):
     """Create the analytic two-body Earth environment."""
     return ForceEnvironment(None, None, earth_model=earth_model)
 
@@ -174,12 +176,7 @@ def _build_environment(environment):
         0 if degree is None else degree, 0 if order is None else order
     )
     earth_frame = FramesFactory.getITRF(IERSConventions.IERS_2010, True)
-    if environment.earth_model == "iers2010":
-        radius = Constants.IERS2010_EARTH_EQUATORIAL_RADIUS
-        flattening = Constants.IERS2010_EARTH_FLATTENING
-    else:
-        radius = Constants.WGS84_EARTH_EQUATORIAL_RADIUS
-        flattening = Constants.WGS84_EARTH_FLATTENING
+    radius, flattening = earth_model_parameters(environment.earth_model)
     values = _ResolvedEnvironment(
         earth_frame=earth_frame,
         celestial_frame=FramesFactory.getEME2000(),
