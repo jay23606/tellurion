@@ -19,9 +19,10 @@ that heading to the version and date and start a new empty
 - `transform_state` and `PositionT`/`PositionVelocityT.transform_to`, which
   transform positions as well as full states.
 - Geodetic coordinates: `lla`, `geodetic_to_earth_fixed` and
-  `earth_fixed_to_geodetic`. `earth_fixed_to_geodetic` accepts a state tagged
-  Earth-fixed, giving a ground track, and rejects inertial or untagged
-  states.
+  `earth_fixed_to_geodetic`. `earth_fixed_to_geodetic` accepts states in any
+  supported frame, transforming inertial ones to ITRF at each epoch, so a
+  propagation result gives a ground track in one call; untagged states are
+  rejected.
 - `tell.Station(location, name, minimum_elevation, height)`, a validated
   ground station used by every observation and visibility function. The
   location is an LLA quantity or an Astropy `EarthLocation`.

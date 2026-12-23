@@ -51,7 +51,7 @@ EME2000 = tell.FrameDescriptor("Earth", "EME2000")
 
 
 @pytest.mark.parametrize("series", [False, True])
-def test_earth_fixed_to_geodetic_accepts_tagged_states_only(series):
+def test_earth_fixed_to_geodetic_accepts_tagged_states(series):
     states = np.array([[7000, 1000, 500, 1, 7, 0],
                        [6500, -2000, 900, -2, 6, 1]])
     times = tell.abstime("2025-01-01") + [0, 60]*u.s
@@ -64,10 +64,45 @@ def test_earth_fixed_to_geodetic_accepts_tagged_states_only(series):
         for field in ("latitude", "longitude", "altitude"):
             np.testing.assert_allclose(actual[field], expected[field], rtol=0,
                                        atol=1e-9 * expected[field].unit)
-    for frame in (EME2000, None):
-        state.frame = frame
-        with pytest.raises(ValueError, match="Earth-fixed"):
-            tell.earth_fixed_to_geodetic(state)
+
+
+@pytest.mark.parametrize("series", [False, True])
+@pytest.mark.parametrize("frame", [EME2000, tell.FrameDescriptor("Earth", "GCRF"),
+                                   tell.FrameDescriptor("Solar System Barycenter", "ICRF")])
+def test_earth_fixed_to_geodetic_transforms_other_frames(series, frame):
+    states = np.array([[7000, 1000, 500, 1, 7, 0],
+                       [6500, -2000, 900, -2, 6, 1]])
+    times = tell.abstime("2025-01-01") + [0, 600]*u.s
+    eci = tell.pvtcart(states if series else states[0],
+                       times if series else times[0], frame=EME2000)
+    state = eci.transform_to(frame)
+    expected = tell.earth_fixed_to_geodetic(eci.transform_to(ITRF), earth_model="wgs84")
+    for tagged in (state, state.position):
+        actual = tell.earth_fixed_to_geodetic(tagged, earth_model="wgs84")
+        assert actual.shape == ((2,) if series else ())
+        for field, tolerance in (("latitude", 1e-9*u.deg), ("longitude", 1e-9*u.deg),
+                                 ("altitude", 1e-4*u.m)):
+            np.testing.assert_allclose(actual[field], expected[field], rtol=0,
+                                       atol=tolerance)
+    # The rotation is applied at each epoch, not once.
+    if series:
+        raw = tell.earth_fixed_to_geodetic(eci.position_vector)
+        assert not np.allclose(raw["longitude"].to_value(u.deg),
+                               expected["longitude"].to_value(u.deg))
+
+
+def test_earth_fixed_to_geodetic_rejects_unknown_frames():
+    state = tell.pvtcart([7000, 1000, 500, 1, 7, 0], tell.abstime("2025-01-01"))
+    state.frame = None
+    with pytest.raises(ValueError, match="no frame descriptor"):
+        tell.earth_fixed_to_geodetic(state)
+    state.frame = tell.FrameDescriptor("reference", "LVLH",
+                                       kind=tell.FrameKind.LOCAL_ORBITAL)
+    with pytest.raises(ValueError, match="not supported"):
+        tell.earth_fixed_to_geodetic(state)
+    no_epoch = tell.PositionT(time=None, cartesian=[7000, 0, 0]*u.km, frame=EME2000)
+    with pytest.raises(ValueError, match="epoch"):
+        tell.earth_fixed_to_geodetic(no_epoch)
 
 
 def test_propagated_state_in_earth_fixed_frame():
@@ -88,6 +123,9 @@ def test_propagated_state_in_earth_fixed_frame():
                            np.linalg.norm(inertial.velocity_vector.to_value(u.km/u.s), axis=-1))
     track = tell.earth_fixed_to_geodetic(fixed)
     assert track.shape == (3,)
+    direct = tell.earth_fixed_to_geodetic(inertial)
+    np.testing.assert_allclose(direct["longitude"], track["longitude"], rtol=0,
+                               atol=1e-9*u.deg)
     # z = 0 in EME2000 is near, but not on, the ITRF equator (precession).
     assert abs(track["latitude"][0].to_value(u.deg)) < 0.5
     np.testing.assert_allclose(

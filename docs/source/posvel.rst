@@ -258,13 +258,14 @@ Cartesian coordinates::
     xyz = tell.geodetic_to_earth_fixed(coordinates, earth_model="wgs84")
     recovered = tell.earth_fixed_to_geodetic(xyz, earth_model="wgs84")
 
-``earth_fixed_to_geodetic`` accepts a ``PositionT`` or
-``PositionVelocityT`` (scalar or series) tagged with the
-:ref:`Earth-fixed frame <earth-fixed-frame>`, and rejects states in any other
-frame, including untagged ones: transform an inertial state with
-``state.transform_to(itrf)`` first. It also accepts a raw length Quantity of
-shape ``(..., 3)``, which the caller asserts is already Earth-fixed. No frame
-or datum transformation is performed.
+``earth_fixed_to_geodetic`` also accepts a ``PositionT`` or
+``PositionVelocityT``, scalar or series. A state tagged with the
+:ref:`Earth-fixed frame <earth-fixed-frame>` is converted directly; a state
+in any other supported frame (EME2000, GCRF, barycentric or lunar) is first
+transformed to ITRF at its own epochs, which uses Orekit. An untagged state
+is rejected, because its frame is unknown. A raw length Quantity of shape
+``(..., 3)`` is taken to be Earth-fixed already; it cannot be transformed,
+having no frame or epoch. No datum transformation is performed.
 
 The ``earth_model`` keyword names the reference ellipsoid, ``"iers2010"``
 (default) or ``"wgs84"``, exactly as for ``ForceEnvironment``; see
@@ -272,8 +273,9 @@ The ``earth_model`` keyword names the reference ellipsoid, ``"iers2010"``
 from the position or its frame, so to match a propagation that used a
 non-default model, pass ``earth_model=env.earth_model``. The same point has
 different geodetic coordinates on different ellipsoids. ERFA performs the
-conversion without starting the Orekit JVM, using the same equatorial radius
-and flattening as Tellurion's Orekit Earth model.
+ellipsoid conversion, using the same equatorial radius and flattening as
+Tellurion's Orekit Earth model; the Orekit JVM is started only to transform
+a state that is not already Earth-fixed.
 
 .. autofunction:: tellurion.lla
 

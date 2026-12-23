@@ -1282,18 +1282,21 @@ The ITRF velocity excludes the Earth's rotation, so its magnitude is not the
 inertial speed. Transform back with ``earth_fixed.transform_to(result.frame)``.
 
 Geodetic latitude, longitude and altitude of the sub-satellite point
-(the ground track) follow from the Earth-fixed state; see
-:ref:`geodetic-coordinates`::
+(the ground track) come from :func:`~tellurion.earth_fixed_to_geodetic`;
+see :ref:`geodetic-coordinates`. It accepts the propagated states directly,
+transforming them to ITRF at each epoch, so the explicit transform above is
+only needed when you want the Earth-fixed Cartesian state itself::
 
-    track = tell.earth_fixed_to_geodetic(earth_fixed)
+    track = tell.earth_fixed_to_geodetic(result.pvt())
     print(track["latitude"], track["longitude"], track["altitude"])
 
-``earth_fixed_to_geodetic`` refuses an inertial or untagged state, because
-interpreting inertial coordinates as Earth-fixed would give a wrong
-longitude. Altitude is above the IERS 2010 ellipsoid unless ``earth_model``
-is given. If the propagation used a non-default
-:ref:`Earth model <earth-model>`, pass ``earth_model=env.earth_model`` so
-the ground track matches the altitude events. To keep the ground track with an ephemeris
+The states must carry a frame descriptor, as propagation results do; an
+untagged state is rejected rather than guessed, because treating inertial
+coordinates as Earth-fixed would give a wrong longitude. Altitude is above
+the IERS 2010 ellipsoid unless ``earth_model`` is given. If the propagation
+used a non-default :ref:`Earth model <earth-model>`, pass
+``earth_model=env.earth_model`` so the ground track matches the altitude
+events. To keep the ground track with an ephemeris
 table::
 
     table = result.ephemeris()

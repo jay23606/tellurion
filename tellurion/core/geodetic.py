@@ -95,29 +95,42 @@ def _is_earth_fixed(descriptor):
 
 
 def earth_fixed_to_geodetic(position, *, earth_model=DEFAULT_EARTH_MODEL):
-    """Convert Earth-fixed Cartesian positions to LLA on an Earth model.
+    """Convert positions to geodetic latitude, longitude and altitude.
 
-    ``position`` is a `~tellurion.PositionT` or `~tellurion.PositionVelocityT`
-    tagged with an Earth-fixed frame (``FrameDescriptor("Earth", "ITRF",
-    FrameKind.BODY_FIXED)``), or a raw length Quantity with shape
-    ``(..., 3)`` that the caller asserts is Earth-fixed. Velocity is ignored.
-    A state in any other frame is rejected: transform it first with
-    ``state.transform_to(...)``. ``earth_model`` names the reference
-    ellipsoid, ``"iers2010"`` (default) or ``"wgs84"``, as for
-    `~tellurion.ForceEnvironment`. It is not taken from any force
-    environment: to match the altitude used by propagation events, pass
-    ``earth_model=forceenv.earth_model``. The result is a structured
-    Quantity as returned by `lla`.
+    ``position`` is one of:
+
+    * A `~tellurion.PositionT` or `~tellurion.PositionVelocityT`, scalar or
+      series, tagged with a frame descriptor. A state in the Earth-fixed
+      frame (``FrameDescriptor("Earth", "ITRF", FrameKind.BODY_FIXED)``) is
+      converted directly. A state in any other supported frame, such as
+      EME2000, GCRF or a barycentric or lunar frame, is first transformed to
+      ITRF at its own epoch or epochs; this starts Orekit and requires an
+      epoch. Velocity is ignored.
+    * A raw length Quantity with shape ``(..., 3)``, which the caller
+      asserts is already Earth-fixed; no frame transformation is possible
+      without a frame and epoch.
+
+    An untagged state is rejected, because its frame is unknown.
+    ``earth_model`` names the reference ellipsoid, ``"iers2010"`` (default)
+    or ``"wgs84"``, as for `~tellurion.ForceEnvironment`. It is not taken
+    from any force environment: to match the altitude used by propagation
+    events, pass ``earth_model=forceenv.earth_model``. The result is a
+    structured Quantity as returned by `lla`.
     """
     from tellurion.core.posvel import PositionBase
 
     if isinstance(position, PositionBase):
-        if not _is_earth_fixed(position.frame):
+        if position.frame is None:
             raise ValueError(
-                "state must be tagged with an Earth-fixed frame; transform it "
-                "with state.transform_to(FrameDescriptor('Earth', 'ITRF', "
-                "FrameKind.BODY_FIXED)) first"
+                "state has no frame descriptor; tag it with its frame so it "
+                "can be transformed to the Earth-fixed frame"
             )
+        if not _is_earth_fixed(position.frame):
+            from tellurion.core.frame import FrameDescriptor, FrameKind
+            from tellurion.ork.frame import transform_state
+
+            position = transform_state(
+                position, FrameDescriptor("Earth", "ITRF", FrameKind.BODY_FIXED))
         position = position.position_vector
     position = u.Quantity(position)
     if position.dtype.names is not None:
