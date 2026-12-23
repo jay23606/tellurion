@@ -107,9 +107,23 @@ def siderealtime(time=None, station=None, forceenv=force.deffe):
     """The Greenwich or local sidereal time(s).
 
     Default ``time`` is the current time. Without a `~tellurion.Station`
-    the result is Greenwich sidereal time; with one, it is the local
-    sidereal time at the station's longitude.
+    the result is Greenwich mean sidereal time; with one, it is the local
+    mean sidereal time at the station: Greenwich sidereal time plus the
+    station's east longitude.
     """
+    # Why Orekit's GMST rather than Astropy's Time.sidereal_time: the two agree
+    # (to ~1e-4 arcsec) only where both have measured Earth orientation data.
+    # Sidereal time depends on UT1, and each library has its own UT1 source:
+    # Orekit uses the EOP files bundled with Tellurion; Astropy downloads IERS
+    # tables at run time (iers.conf.auto_download). For recent dates the two
+    # use different prediction releases (0.32 arcsec apart on 2026-12-23), and
+    # beyond the tables Orekit assumes UT1-UTC = 0 while Astropy holds the last
+    # prediction (4.8 arcsec apart in 2028). Station positions, visibility, ITRF
+    # transforms and geodetic conversions all use Orekit's EOP, so sidereal time
+    # must too, or it would disagree with how the rest of Tellurion rotates the
+    # Earth (up to ~150 m at the equator). Astropy would also add network access
+    # at run time. Using Astropy with Orekit's UT1 (Time.delta_ut1_utc) would be
+    # consistent, but still needs the JVM.
     forceenv = force._view_environment(forceenv)
     if not time:
         time = atime.abstime(0)
@@ -124,7 +138,7 @@ def siderealtime(time=None, station=None, forceenv=force.deffe):
     if station is None:
         return gst(time)
     longitude = _geodetic_point(station, forceenv.earth).getLongitude() * u.rad
-    return coord.Longitude(gst(time) - longitude)
+    return coord.Longitude(gst(time) + longitude)
 
 
 def _geodetic_point(station, earth):
