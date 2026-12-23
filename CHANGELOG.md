@@ -1,3 +1,113 @@
-0.1.2    [2026-12-01] Multibody (cislunar/interplanetary) propagation with events and STMs, ForceEnvironment, frame metadata, selectable Earth ellipsoid, mean/osculating state selection, one-step propagation modes; DSST with geopotential and drag now tested
-0.1.1    [2026-11-22 Sun 16:55] Documentation for relative frames, apply ephemeris column names consistently
-0.1      [2026-10-04] Initial release
+# Changelog
+
+All notable changes to Tellurion are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0,
+a release that breaks the public API increments the minor version.
+
+Add a bullet under **[Unreleased]** with each change; at release time, rename
+that heading to the version and date and start a new empty
+**[Unreleased]** section.
+
+## [Unreleased]
+
+### Added
+- Earth-fixed frame `FrameDescriptor("Earth", "ITRF", FrameKind.BODY_FIXED)`
+  (IERS 2010, the same frame as the force environment's Earth). Transform
+  propagated states to Earth-centered, Earth-fixed coordinates with
+  `state.transform_to(...)` or `transform_state`.
+- `transform_state` and `PositionT`/`PositionVelocityT.transform_to`, which
+  transform positions as well as full states.
+- Geodetic coordinates: `lla`, `geodetic_to_earth_fixed` and
+  `earth_fixed_to_geodetic`. `earth_fixed_to_geodetic` accepts a state tagged
+  Earth-fixed, giving a ground track, and rejects inertial or untagged
+  states.
+- `tell.Station(location, name, minimum_elevation, height)`, a validated
+  ground station used by every observation and visibility function. The
+  location is an LLA quantity or an Astropy `EarthLocation`.
+- Orthometric (above sea level) and ellipsoidal station heights, and
+  `geoid_height` to convert between them, using the Orekit gravity field
+  (within about 1 m of EGM96).
+- Range rate in `state_to_observation` when the state has a velocity.
+- Range-rate-only and other partial observations in `azelrange`.
+- `observation_to_position` for series of observations.
+- `DEFAULT_EARTH_MODEL` constant.
+- "Ground Stations and Observations" documentation page, Earth-fixed state
+  and ground-track section, and an Earth-model section.
+
+### Changed
+- **Breaking:** observation functions take a `Station`, and are renamed:
+  `state_to_observation` (was `aereci`), `observation_to_position` (was
+  `eciaer`) and `site_state` (was `sitevec`). See [Migration](#migration).
+- **Breaking:** a station given in LLA reads its height as orthometric (above
+  sea level) by default. Pass `height="ellipsoidal"` for height above the
+  ellipsoid, the previous meaning.
+- **Breaking:** `EarthObservationT.loc` is renamed `station`.
+- **Breaking:** `events["visibility"]` takes a sequence of `Station` objects,
+  and station names must be unique.
+- `earth_model` is the one way to choose the ellipsoid, in `ForceEnvironment`
+  and in the geodetic functions. It accepts any letter case and is stored in
+  lowercase.
+- `observation_to_position` returns a `PositionT` tagged with the force
+  environment's celestial frame.
+
+### Removed
+- **Breaking:** `earthloc`, `observer_location`, `is_station`, `nullisland`,
+  `GeodeticLocation` and `EarthLocationInput`.
+- **Breaking:** the aliases `sitevec`, `eciaer`, `aereci`,
+  `observation_to_state`, `lla_to_cartesian` and `cartesian_to_lla`.
+- The unused `tellurion.ork.obs` module.
+
+### Fixed
+- `state_to_observation` uses the state's frame instead of always assuming
+  the force environment's inertial frame.
+- `state_to_observation` converts position units; positions in km were
+  previously read as metres.
+- `site_state` accepts a scalar time.
+
+### Migration
+
+| 0.1.2 | Now |
+|---|---|
+| `observer_location(loc, "Name", 10*u.deg)` | `Station(loc, "Name", 10*u.deg)` |
+| `station["minelev"]`, `station["name"]` | `station.minimum_elevation`, `station.name` |
+| `earthloc(lon=..., lat=..., elevation=...)` | `Station(lla(lat, lon, h), "Name")` (h above sea level) |
+| `GeodeticLocation(lat, lon, h)` | `Station(lla(lat, lon, h), "Name", height="ellipsoidal")` |
+| `EarthLocationInput(loc, conversion="cartesian")` | `Station(loc, "Name")` |
+| `sitevec(loc, times, "Name")` | `site_state(station, times)` |
+| `aereci(position, loc)` | `state_to_observation(position, station)` |
+| `eciaer(observation)` | `observation_to_position(observation)` |
+| `azelrange(az, el, rng, loc, time)` | `azelrange(az, el, rng, station, time)` |
+| `observation.loc` | `observation.station` |
+
+## [0.1.2] - 2026-12-01
+
+### Added
+- Multibody (cislunar and interplanetary) propagation with events and
+  state-transition matrices.
+- `ForceEnvironment` configuration.
+- Frame metadata for states.
+- Selectable Earth ellipsoid.
+- Mean or osculating state selection.
+- One-step propagation modes.
+
+### Changed
+- DSST with geopotential and drag is now tested.
+
+## [0.1.1] - 2026-11-22
+
+### Added
+- Documentation for relative frames.
+
+### Fixed
+- Ephemeris column names are applied consistently.
+
+## [0.1.0] - 2026-10-04
+
+### Added
+- Initial release.
+
+[Unreleased]: https://github.com/liamh/tellurion/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/liamh/tellurion/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/liamh/tellurion/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/liamh/tellurion/releases/tag/v0.1.0
