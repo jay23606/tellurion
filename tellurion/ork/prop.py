@@ -3,18 +3,22 @@ Propagate orbit states in one step or using `prepare()` and `propagate()`.
 
 Overview of Propagators
 -----------------------
-1. **Kepler Analytic**: Specified with ``kepleranalytic()`` when initial
-   state is a ``PositionVelocityT``.
-2. **Brouwer-Lyddane (J2 perturbations)**: Specified with ``setgravity()``
-   when initial state is a ``PositionVelocityT``.
-3. **DSST (semi-analytical)**: Specified with ``setgravity()`` and optional
-   ``dragforce()`` / ``srpmodel()`` when initial state is a
-   ``PositionVelocityT``. Ideal for long-term propagation.
-4. **Numerical Integration**: Specified by ``setgravity()`` with optional
-   atmospheric drag using ``dragforce()`` when initial state is a
-   ``PositionVelocityT``.
-5. **SGP4 Mean Element Propagation**: Automatically used if the initial
-   state is a ``MeanElementSetT``.
+1. **Keplerian (two-body, analytic)**: ``propagator='keplerian'``; any force
+   environment, of which only Earth's GM is used. ``kepleranalytic()``
+   gives a two-body environment.
+2. **Brouwer-Lyddane (zonal harmonics J2-J5, analytic)**:
+   ``propagator='brouwer-lyddane'`` with a gravity field of degree 5 or
+   more, e.g. ``setgravity(5, 0)``.
+3. **DSST (semi-analytical)**: ``propagator='dsst'`` with ``setgravity()``
+   and optional ``dragforce()``. Suited to long-term propagation.
+4. **Numerical integration**: ``propagator='numerical'``, selected
+   automatically when the environment has a gravity field, with
+   ``setgravity()`` and optional ``dragforce()``.
+5. **SGP4**: selected automatically when the initial state is a
+   ``MeanElementSetT``.
+
+The initial state may be a `~tellurion.PositionVelocityT` or an element set
+(Keplerian, equinoctial or circular), except for SGP4.
 
 Examples
 --------
@@ -23,17 +27,13 @@ Examples
     import astropy.units as u
     import numpy as np
 
+    import tellurion as tell
+
     isssent = tell.spacetrack_latest(stclient, [25544, 41335])
-    sentprep = tork.SGP4prep(
-        isssent["SENTINEL 3A"],
-        1 * u.day,
-        {
-            "altitude": 125.0 * u.km,
-            "eclipse": [True, True],
-            "visibility": [],
-        },
+    generator = tell.prepare(isssent["SENTINEL 3A"], 1 * u.day)
+    ephemeris = tell.propagate(
+        generator, np.linspace(5.0 * u.minute, 60.0 * u.minute, 12)
     )
-    tork.propagate(sentprep, np.linspace(5.0 * u.minute, 60.0 * u.minute, 12), True)
 
 Notes
 -----
@@ -53,6 +53,8 @@ transition matrix, which will be stored under ``gen['final']['stm']``.
 Adding new event detectors requires defining three support functions:
 ``_mkdetlog()``, ``_gentrans()``, and ``_statechar()``.
 """
+
+import numbers
 
 import astropy.units as u
 from astropy.time import Time
@@ -78,6 +80,7 @@ from org.orekit.propagation.analytical import (
 from org.orekit.propagation.analytical.tle import TLE, TLEPropagator
 from org.orekit.propagation.conversion.osc2mean import FixedPointConverter
 from org.orekit.propagation.numerical import NumericalPropagator
+from org.orekit.propagation.semianalytical.dsst import DSSTPropagator
 from org.orekit.utils import (
     AbsolutePVCoordinates,
     TimeStampedPVCoordinates,
@@ -120,8 +123,12 @@ def prepare(
     ----------
     initstate : object
         Initial state, must be in a form acceptable to the propagator chosen.
-    proptime : Time or Quantity
-        Time of propagation.
+    proptime : `~astropy.units.Quantity`, `~astropy.time.Time`, str or float
+        End of the propagation, read by `~tellurion.abstime` relative to the
+        initial epoch: a duration (negative to propagate backward), such as
+        ``6*u.hour``, ``"1d 2hr"`` or a number of seconds, or an absolute
+        time, such as a `~astropy.time.Time` or ISO string. Numerical and
+        DSST propagation need a nonzero span.
     events : dict, optional
         Definitions for discrete state transitions. See :ref:`event` for
         details. Missing entries take their defaults: an altitude limit of
@@ -174,8 +181,10 @@ def prepare(
                                   state_type, integrator_options, output, reftime)
     events = event._event_options(events, defev["altitude"])
     forceenv = force._resolve_environment(forceenv)
+    _check_proptime(proptime)
     if propagator == "auto":
         propagator = _select_propagator(initstate, forceenv)
+    _check_request(propagator, state_type, integrator_options, events, forceenv)
 
     propagator_funcs = {
         "sgp4": SGP4prep,
@@ -190,20 +199,7 @@ def prepare(
 
         propagator_funcs["dsst"] = dsstprep
 
-    propagator_func = propagator_funcs.get(propagator)
-
-    if not propagator_func:
-        raise ValueError(f"Unknown propagator: {propagator}")
-
-    if state_type not in (None, "mean", "osculating"):
-        raise ValueError("state_type must be 'mean', 'osculating', or None")
-    if state_type == "mean" and propagator not in ("dsst", "brouwer-lyddane"):
-        raise ValueError(f"mean state output is not supported for {propagator}")
-    if integrator_options is not None:
-        if not isinstance(integrator_options, IntegratorOptions):
-            raise TypeError("integrator_options must be an IntegratorOptions instance")
-        integrator_options._validate_for(propagator)
-    _check_derivatives(propagator, events, forceenv)
+    propagator_func = propagator_funcs[propagator]
     if propagator in ("numerical", "dsst", "brouwer-lyddane"):
         integrator_options = integrator_options or IntegratorOptions()
     selected_type = state_type or ("mean" if propagator == "dsst" else "osculating")
@@ -222,6 +218,80 @@ def prepare(
     if integrator_options is not None:
         generator["integrator_options"] = integrator_options
     return generator
+
+
+_EARTH_PROPAGATORS = ("keplerian", "numerical", "brouwer-lyddane", "dsst", "sgp4")
+
+
+def _check_request(propagator, state_type, integrator_options, events, forceenv):
+    """Validate a propagation request, for `prepare` and one-step `propagate`.
+
+    ``propagator`` is the resolved name (not ``'auto'``) and ``forceenv``
+    a resolved environment.
+    """
+    if propagator not in _EARTH_PROPAGATORS:
+        raise ValueError(f"Unknown propagator: {propagator}")
+    if state_type not in (None, "mean", "osculating"):
+        raise ValueError("state_type must be 'mean', 'osculating', or None")
+    if state_type == "mean" and propagator not in ("dsst", "brouwer-lyddane"):
+        raise ValueError(f"mean state output is not supported for {propagator}")
+    if integrator_options is not None:
+        if not isinstance(integrator_options, IntegratorOptions):
+            raise TypeError("integrator_options must be an IntegratorOptions instance")
+        integrator_options._validate_for(propagator)
+    _check_environment(propagator, forceenv)
+    _check_derivatives(propagator, events, forceenv)
+
+
+def _check_environment(propagator, forceenv):
+    """Reject force environments a propagator cannot use."""
+    degree_order = force._view_environment(forceenv).gravity_degree_order
+    if propagator in ("numerical", "dsst") and degree_order is None:
+        raise ValueError(
+            f"the {propagator} propagator needs a gravity field: use "
+            "setgravity(degree, order), or propagator='keplerian' for "
+            "two-body motion")
+    if propagator == "brouwer-lyddane" and (degree_order is None
+                                            or degree_order[0] < 5):
+        degree = "none" if degree_order is None else f"degree {degree_order[0]}"
+        raise ValueError(
+            "the Brouwer-Lyddane propagator uses zonal harmonics J2 to J5 and "
+            f"needs a gravity field of degree 5 or more, e.g. setgravity(5, 0); "
+            f"this environment has {degree}")
+
+
+def _proptime_end(proptime, reference):
+    """The absolute end time ``proptime`` gives, relative to ``reference``.
+
+    ``proptime`` is read by `~tellurion.abstime`, like ``propagate``'s
+    times: a duration (a time Quantity, a number of seconds or a duration
+    string), or an absolute time (`~astropy.time.Time`, ISO string or
+    datetime).
+    """
+    if proptime is None:
+        raise TypeError("proptime is required")
+    if isinstance(proptime, u.Quantity) and not proptime.unit.is_equivalent(u.s):
+        raise ValueError(f"proptime must have time units, not {proptime.unit}")
+    if isinstance(proptime, (u.Quantity, numbers.Real)) \
+            and not isinstance(proptime, bool):
+        value = np.asarray(getattr(proptime, "value", proptime))
+        if not np.all(np.isfinite(value)):
+            raise ValueError("proptime must be finite")
+    end = atime.abstime(proptime, reference)
+    if not end.isscalar:
+        raise ValueError("proptime must be a single time or duration")
+    return end
+
+
+def _check_proptime(proptime):
+    """Check ``proptime`` before the initial epoch is known."""
+    _proptime_end(proptime, Time("J2000", scale="tt"))
+
+
+def _proptime_seconds(proptime, epoch):
+    """``proptime`` as seconds from ``epoch``, an Orekit `AbsoluteDate`."""
+    reference = convert._abstime_from_okad(epoch)
+    return float((_proptime_end(proptime, reference) - reference).to_value(u.s))
 
 
 def _check_derivatives(propagator, events, forceenv):
@@ -501,11 +571,20 @@ def _build_numerical(initstate, forceenv, options):
     return ork0, propagator
 
 
-def _build_integrator(orbit, options):
-    """Construct the numerical integrator used by numerical and DSST runs."""
-    tolerances = NumericalPropagator.tolerances(
-        options.position_tolerance.to_value(u.m), orbit, orbit.getType()
-    )
+def _build_integrator(orbit, options, propagator="numerical"):
+    """Construct the numerical integrator used by numerical and DSST runs.
+
+    Tolerances are for the elements the propagator integrates, not the
+    type of the initial orbit: Cartesian for numerical propagation (see
+    `_build_numerical`), equinoctial mean elements for DSST. Keplerian
+    tolerances are singular for circular orbits.
+    """
+    position_tolerance = options.position_tolerance.to_value(u.m)
+    if propagator == "dsst":
+        tolerances = DSSTPropagator.tolerances(position_tolerance, orbit)
+    else:
+        tolerances = NumericalPropagator.tolerances(
+            position_tolerance, orbit, OrbitType.CARTESIAN)
     integrator = DormandPrince853Integrator(
         options.min_step.to_value(u.s), options.max_step.to_value(u.s),
         tolerances[0], tolerances[1],
@@ -560,11 +639,12 @@ def _configure_propagation(events, propagator, forceenv, log_altitude=False,
     return detlogs, harvester, compute_pjac
 
 
-def _execute_propagation(generator, proptime, events, configuration, reftime, output,
+def _execute_propagation(generator, span, events, configuration, reftime, output,
                          forceenv):
-    """Run a configured propagator and collect its existing final metadata."""
+    """Run a configured propagator for ``span`` seconds and collect its
+    final metadata."""
     detlogs, harvester, compute_pjac = configuration
-    ss = generator["propfn"](generator["epoch"].shiftedBy(atime.timesec(proptime)))
+    ss = generator["propfn"](generator["epoch"].shiftedBy(span))
     generator["final"] = {"state": ss, "pvt": convert._pvt(ss)}
 
     event._add_post(detlogs, events, generator, reftime, output)
@@ -588,7 +668,11 @@ def _additional(events, propagator, generator, proptime, forceenv, reftime, outp
     ``query(source)`` returns the query function for a propagator; the
     default calls ``source.propagate``.
     """
-    span = float(atime.timesec(proptime))
+    span = _proptime_seconds(proptime, generator["epoch"])
+    if span == 0 and not isinstance(propagator, AbstractAnalyticalPropagator):
+        raise ValueError(
+            "proptime must be nonzero for numerical and DSST propagation; "
+            "the end of the propagation is the initial epoch")
     # Brouwer-Lyddane stores its initial state as mean elements
     initial = (propagator.propagate(generator["epoch"])
                if isinstance(propagator, BrouwerLyddanePropagator)
@@ -599,7 +683,7 @@ def _additional(events, propagator, generator, proptime, forceenv, reftime, outp
               if isinstance(propagator, AbstractAnalyticalPropagator) else None)
     configuration = _configure_propagation(events, propagator, forceenv,
                                            backward=span < 0)
-    _execute_propagation(generator, proptime, events, configuration, reftime, output,
+    _execute_propagation(generator, span, events, configuration, reftime, output,
                          forceenv)
     if ephgen is not None:
         view = ephgen.getGeneratedEphemeris()
@@ -636,8 +720,9 @@ def propagate(generator=None, reltimes=None, include_init=None, reftime="epoch",
     For a new one-step run, pass an initial PVT or element set and a scalar
     or nonempty one-dimensional sequence of times. Times may be relative to
     ``reftime`` (the initial epoch by default) or absolute Astropy times.
-    Earth-orbit times must be nondecreasing and not precede the initial epoch.
-    Multibody times may also be nonincreasing and at or before that epoch. With
+    Times must be monotonic and on one side of the initial epoch:
+    nondecreasing and at or after it, or nonincreasing and at or before it
+    to propagate backward. With
     ``include_init=None`` (default), scalar requests exclude the initial
     state and sequences include it. ``include_init=True`` prepends the
     initial epoch unless already requested; ``False`` does not prepend it.
@@ -755,18 +840,7 @@ def _propagate_one_step(initstate, reltimes, include_init, reftime, output,
     events = event._event_options(events, defev["altitude"])
     if propagator == "auto":
         propagator = _select_propagator(initstate, forceenv)
-    if propagator not in ("keplerian", "numerical", "brouwer-lyddane", "dsst", "sgp4"):
-        raise ValueError(f"Unknown propagator: {propagator}")
-    if state_type not in (None, "mean", "osculating"):
-        raise ValueError("state_type must be 'mean', 'osculating', or None")
-    if state_type == "mean" and propagator not in ("dsst", "brouwer-lyddane"):
-        raise ValueError(f"mean state output is not supported for {propagator}")
-    if integrator_options is not None:
-        if not isinstance(integrator_options, IntegratorOptions):
-            raise TypeError("integrator_options must be an IntegratorOptions instance")
-        integrator_options._validate_for(propagator)
-
-    _check_derivatives(propagator, events, forceenv)
+    _check_request(propagator, state_type, integrator_options, events, forceenv)
 
     selected_type = state_type or ("mean" if propagator == "dsst" else "osculating")
     options = integrator_options or IntegratorOptions()
@@ -824,9 +898,14 @@ def _propagate_one_step(initstate, reltimes, include_init, reftime, output,
     offsets = (requested - epoch).to_value(u.s)
     if not np.all(np.isfinite(offsets)):
         raise ValueError("reltimes must be finite")
-    if np.any(offsets < -1e-6) or np.any(np.diff(offsets) < 0):
-        raise ValueError(f"{mode} mode requires nondecreasing times at or after the initial epoch")
-    if include_init and offsets[0] > 1e-6:
+    # Forward or backward from the epoch, like multibody propagation
+    forward = bool(np.all(offsets >= -1e-6) and np.all(np.diff(offsets) >= 0))
+    backward = bool(np.all(offsets <= 1e-6) and np.all(np.diff(offsets) <= 0))
+    if not (forward or backward):
+        raise ValueError(
+            f"{mode} mode requires times that are monotonic and on one side of "
+            "the initial epoch")
+    if include_init and abs(offsets[0]) > 1e-6:
         requested = atime.time_concat(epoch, requested)
 
     generator = _make_generator(orbit, None)
@@ -834,7 +913,7 @@ def _propagate_one_step(initstate, reltimes, include_init, reftime, output,
         generator["event output frame"] = output_frame
         generator["event frame descriptor"] = frame
     detlogs, harvester, compute_pjac = _configure_propagation(
-        events, engine, forceenv, log_altitude=True
+        events, engine, forceenv, log_altitude=True, backward=not forward
     )
     event._register_detectors(detlogs, events, generator)
     initial = (engine.propagate(orbit.getDate()) if propagator == "brouwer-lyddane"
@@ -952,9 +1031,12 @@ def _generate_ephemeris(engine, orbit, requested, scalar, epoch, generator, detl
     if not terminated and abs(final.getDate().durationFrom(target)) > 1e-6:
         raise RuntimeError("propagator stopped before the requested time without an altitude event")
     end_date = final.getDate()
+    span = end_date.durationFrom(start_date)
+    # Earliest and latest dates of the run, which may go backward
+    low, high = (start_date, end_date) if span >= 0 else (end_date, start_date)
     # Numerical Orekit ephemerides have no interpolator for a zero-length run.
-    bounded = ephgen.getGeneratedEphemeris() if end_date.durationFrom(start_date) > 0 else None
-    if mean_engine is not None and end_date.durationFrom(start_date) > 0:
+    bounded = ephgen.getGeneratedEphemeris() if span != 0 else None
+    if mean_engine is not None and span != 0:
         mean_ephgen = mean_engine.getEphemerisGenerator()
         mean_engine.propagate(end_date)
         mean_bounded = mean_ephgen.getGeneratedEphemeris()
@@ -986,7 +1068,7 @@ def _generate_ephemeris(engine, orbit, requested, scalar, epoch, generator, detl
         samples = []
         for when in query:
             date = convert._abstime_to_okad(when)
-            if date.durationFrom(start_date) < -1e-6 or date.durationFrom(end_date) > 1e-6:
+            if date.durationFrom(low) < -1e-6 or date.durationFrom(high) > 1e-6:
                 raise ValueError("requested time is outside the ephemeris bounds")
             if abs(date.durationFrom(end_date)) <= 1e-6:
                 sample = final
@@ -1007,9 +1089,11 @@ def _generate_ephemeris(engine, orbit, requested, scalar, epoch, generator, detl
             derivatives=derivatives(samples, sample_times, is_scalar),
         )
 
-    ephemeris = PropagationEphemeris(epoch, end_time, epoch, evaluate)
+    ephemeris = PropagationEphemeris(convert._abstime_from_okad(low),
+                                     convert._abstime_from_okad(high), epoch, evaluate)
+    direction = 1.0 if span >= 0 else -1.0
     reached_count = sum(
-        convert._abstime_to_okad(when).durationFrom(end_date) <= 1e-6
+        direction * convert._abstime_to_okad(when).durationFrom(end_date) <= 1e-6
         for when in requested
     )
     reached = requested[:reached_count]

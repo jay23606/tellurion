@@ -62,10 +62,10 @@ instead; direct mode has no reusable trajectory and another one-step call
 must propagate again.
 
 Times may be absolute or relative to the initial epoch (or to ``reftime`` if
-given). For Earth-orbit propagators, supply a scalar or a nonempty
-one-dimensional, nondecreasing sequence at or after the initial epoch.
-Multibody also supports monotonic backwards propagation; see :ref:`multibody`.
-By default, scalar requests exclude the initial
+given). Supply a scalar or a nonempty one-dimensional sequence on one side
+of the initial epoch: nondecreasing and at or after it, or nonincreasing and
+at or before it to propagate backward. This applies to every propagator,
+including multibody. By default, scalar requests exclude the initial
 state and sequence requests include it. Pass ``include_init=True`` or
 ``False`` to override this; ``True`` prepends the initial epoch unless it is
 already the first requested time. A scalar request with ``include_init=False``
@@ -202,7 +202,7 @@ to the first queried time, even for out-of-order queries. No new events are
 detected by querying; event labels are evaluated
 for the queried states and transition records remain in ``result.events``.
 The requested sample times used in the original call must still be
-nondecreasing, even though later queries may be in any order.
+monotonic, even though later queries may be in any order.
 
 **When to prefer ephemeris mode:** Use it when you need states or derivatives
 at additional times after the run, especially for repeated or out-of-order
@@ -391,6 +391,33 @@ initial state type and force environment::
                       forceenv=tell.setgravity(20, 20))
     gen = tell.prepare(initstate, proptime, propagator='numerical',
                       forceenv=tell.setgravity(20, 20))
+
+Each propagator needs a suitable force environment; other combinations
+raise `ValueError`:
+
+* Keplerian uses only Earth's GM, so any Earth environment works,
+  including ``kepleranalytic()``.
+* Brouwer-Lyddane uses the zonal harmonics :math:`J_2` to :math:`J_5`, so
+  it needs a gravity field of degree 5 or more, e.g. ``setgravity(5, 0)``.
+* Numerical and DSST need a gravity field from ``setgravity()``;
+  ``kepleranalytic()`` has none. ``setgravity(0, 0)`` gives point-mass
+  gravity.
+
+The initial state can be a :class:`~tellurion.PositionVelocityT` or an
+element set (Keplerian, equinoctial or circular), including circular and
+equatorial orbits; SGP4 needs a :class:`~tellurion.MeanElementSetT`.
+
+``proptime`` sets the end of the prepared propagation. It is read by
+:func:`~tellurion.abstime` relative to the initial epoch, like the times
+given to :func:`~tellurion.propagate`: a duration (negative to propagate
+backward), including a number of seconds or a string such as
+``'1d 2hr'``, or an absolute time::
+
+    gen = tell.prepare(initstate, 6*u.hour)
+    gen = tell.prepare(initstate, '2025-01-01T06:00:00')
+
+Numerical and DSST ``prepare`` need a nonzero span; one-step
+:func:`~tellurion.propagate` accepts a zero span with every propagator.
 
 .. _prop-numerical-controls:
 
@@ -688,8 +715,10 @@ and equatorial orbits.
 **Characteristics:**
 
 * Faster than numerical integration
-* Accounts for :math:`J_2` through :math:`J_5` zonal harmonic perturbations
-* Uses osculating-to-mean element conversion
+* Accounts for :math:`J_2` through :math:`J_5` zonal harmonic perturbations,
+  so it needs a gravity field of degree 5 or more
+* Uses osculating-to-mean element conversion, which can fail for some
+  near-circular orbits; see `Near-circular orbits`_
 * Much more accurate than Keplerian for perturbed orbits
 * Robust handling of singular coordinate cases
 
@@ -734,9 +763,7 @@ DSST (Semi-Analytical)
 
 Semi-analytical propagator using Draper Semi-analytical Satellite
 Theory.  Combines numerical integration with perturbation averaging
-for efficient long-term propagation with full gravity model. Note: the
-DSST model will sometimes crash; the location of this error has not
-been determined.
+for efficient long-term propagation with full gravity model.
 
 **When to use:**
 
